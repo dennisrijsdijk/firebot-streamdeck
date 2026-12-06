@@ -25,30 +25,6 @@ streamDeck.actions.registerAction(new PresetListAction());
 streamDeck.actions.registerAction(new QueueAction());
 streamDeck.actions.registerAction(new TimerAction());
 
-// Finally, connect to the Stream Deck.
-await streamDeck.connect();
-
-let globalSettings = await streamDeck.settings.getGlobalSettings<GlobalSettings>();
-
-if (globalSettings && Object.keys(globalSettings).length === 0) {
-    globalSettings = {
-        defaultEndpoint: "localhost",
-        instances: [
-            {
-                endpoint: "localhost",
-                name: "Localhost"
-            }
-        ]
-    };
-    await streamDeck.settings.setGlobalSettings<GlobalSettings>(globalSettings);
-}
-
-for (const instance of globalSettings.instances) {
-    firebotManager.createInstance(instance, false);
-}
-
-firebotManager.ready = true;
-
 streamDeck.ui.onSendToPlugin(async (ev) => {
     if (ev.payload == null || typeof ev.payload !== "object" || Array.isArray(ev.payload)) {
         return;
@@ -59,9 +35,14 @@ streamDeck.ui.onSendToPlugin(async (ev) => {
     }
 
     try {
+        await firebotManager.waitUntilReady();
         const instance = firebotManager.getInstance(ev.payload.endpoint as string || "");
         await firebotManager.sendConnectionStateUpdated(instance);
     } catch (error) {
         streamDeck.logger.error(`Failed to send connection state for instance ${ev.payload.endpoint}: ${error}`);
     }
 });
+
+// Connect after registering handlers so inspector requests can wait for initialization.
+await streamDeck.connect();
+await firebotManager.initialize();

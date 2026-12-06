@@ -46,7 +46,7 @@ window.instancesUpdated = async function() {
     if (!instances.find(i => i.endpoint === window.instanceSelect.value)) {
         // Only force the new instance if there is exactly one instance available, or an instance was never set.
         // Otherwise, let the user select it manually because the instance selector is visible.
-        window.instanceSelect.value = instances.length === 1 || window.instanceSelect.value == null ? window.globalSettings.defaultEndpoint : "";
+        window.instanceSelect.value = instances.length === 1 || !window.instanceSelect.value ? window.globalSettings.defaultEndpoint : "";
     }
 }
 
@@ -104,7 +104,7 @@ window.handleConnectionStateChanged = function(event) {
         return;
     }
 
-    if (event.payload.endpoint !== window.instanceSelect.value) {
+    if (event.payload.endpoint !== (window.instanceSelect.value || window.globalSettings?.defaultEndpoint)) {
         return;
     }
 
@@ -145,9 +145,12 @@ window.initializeUiGlobals = async function() {
 
     window.connectionInfo = await SDPIComponents.streamDeckClient.getConnectionInfo();
 
-    SDPIComponents.streamDeckClient.sendToPropertyInspector.subscribe(window.handleConnectionStateChanged);
+    const savedEndpoint = window.connectionInfo.actionInfo.payload.settings.endpoint;
+    if (savedEndpoint) {
+        window.instanceSelect.value = savedEndpoint;
+    }
 
-    SDPIComponents.streamDeckClient.send("sendToPlugin", { event: "getInstanceConnectionState", endpoint: window.connectionInfo.actionInfo.payload.settings.endpoint });
+    SDPIComponents.streamDeckClient.sendToPropertyInspector.subscribe(window.handleConnectionStateChanged);
 
     if (window.connectionInfo.actionInfo.payload.isInMultiAction) {
         document.getElementById("action-title").style.display = "none";
@@ -155,5 +158,7 @@ window.initializeUiGlobals = async function() {
 
     await window.getGlobalSettings();
 
-    window.instancesUpdated();
+    await window.instancesUpdated();
+
+    SDPIComponents.streamDeckClient.send("sendToPlugin", { event: "getInstanceConnectionState", endpoint: window.instanceSelect.value });
 }

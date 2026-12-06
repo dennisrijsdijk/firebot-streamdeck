@@ -19,33 +19,71 @@ class FirebotManager {
 
         streamDeck.ui.onSendToPlugin(async (ev) => {
             if (ev.payload && typeof ev.payload === "object" && "event" in ev.payload && ev.payload.event === "getInstances") {
+                await this.waitUntilReady();
                 await this.sendInstancesUpdated();
             }
         });
 
         streamDeck.settings.onDidReceiveGlobalSettings<GlobalSettings>(async (ev) => {
-            if (ev.settings.defaultEndpoint) {
-                this._defaultEndpoint = ev.settings.defaultEndpoint;
-            }
-
-            const newInstances = ev.settings.instances.filter((instance) => !this._instances[instance.endpoint]);
-            const removedInstances = Object.keys(this._instances).filter((endpoint) => !ev.settings.instances.find((instance) => instance.endpoint === endpoint));
-
-            for (const instance of newInstances) {
-                await this.createInstance(instance, true);
-            }
-
-            for (const endpoint of removedInstances) {
-                streamDeck.logger.info(`Removing Firebot instance for endpoint: ${endpoint}`);
-                this._instances[endpoint].discard = true;
-                this._instances[endpoint].client.websocket.disconnect();
-                delete this._instances[endpoint];
-            }
-
-            if (newInstances.length > 0 || removedInstances.length > 0) {
-                await this.sendInstancesUpdated();
-            }
+            await this.applySettings(ev.settings);
         });
+    }
+
+    public async initialize(): Promise<void> {
+        const savedSettings = await streamDeck.settings.getGlobalSettings<GlobalSettings>();
+        const settings: GlobalSettings = {
+            defaultEndpoint: savedSettings.defaultEndpoint || savedSettings.instances?.[0]?.endpoint || "localhost",
+            instances: savedSettings.instances ?? [{ endpoint: "localhost", name: "Localhost" }],
+        };
+
+        await this.applySettings(settings, false);
+        this._ready = true;
+
+        if (!savedSettings.defaultEndpoint || !savedSettings.instances) {
+            await streamDeck.settings.setGlobalSettings<GlobalSettings>(settings);
+        }
+    }
+
+    public async waitUntilReady(): Promise<void> {
+        while (!this._ready) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+    }
+
+    public async applySettings(settings: Partial<GlobalSettings>, isNewInstance = true): Promise<void> {
+        // Settings replies can also reach the change listener (for example, on OpenDeck).
+        // Reconcile synchronously so overlapping replies never create duplicate clients.
+        const instances = settings.instances ?? [{ endpoint: "localhost", name: "Localhost" }];
+        const previousDefaultEndpoint = this._defaultEndpoint;
+        this._defaultEndpoint = settings.defaultEndpoint || instances[0]?.endpoint || "localhost";
+        let changed = previousDefaultEndpoint !== this._defaultEndpoint;
+
+        for (const settingsInstance of instances) {
+            const existing = this._instances[settingsInstance.endpoint];
+            if (!existing || existing.name !== settingsInstance.name) {
+                changed = true;
+            }
+            this.createInstance(settingsInstance, isNewInstance);
+        }
+
+        for (const endpoint of Object.keys(this._instances)) {
+            if (instances.some(instance => instance.endpoint === endpoint)) {
+                continue;
+            }
+            streamDeck.logger.info(`Removing Firebot instance for endpoint: ${endpoint}`);
+            this._instances[endpoint].discard = true;
+            this._instances[endpoint].client.websocket.disconnect();
+            delete this._instances[endpoint];
+            changed = true;
+        }
+
+        if (previousDefaultEndpoint !== this._defaultEndpoint && this._instances[this._defaultEndpoint]) {
+            this.emit("variablesDataUpdated", this._instances[this._defaultEndpoint]);
+        }
+
+        if (changed) {
+            await this.sendInstancesUpdated();
+        }
     }
 
     get defaultEndpoint(): string {
@@ -56,11 +94,8 @@ class FirebotManager {
         return this._ready;
     }
 
-    set ready(value: boolean) {
-        this._ready = value;
-    }
-
-    public getInstance(endpoint: string): FirebotInstance {
+    public getInstance(endpoint?: string): FirebotInstance {
+        endpoint = endpoint || this._defaultEndpoint;
         if (!this._instances[endpoint]) {
             throw new Error(`No Firebot instance found for endpoint: ${endpoint}`);
         }
@@ -90,15 +125,17 @@ class FirebotManager {
         await streamDeck.ui.sendToPropertyInspector(connectionStatePayload);
     }
 
-    public async createInstance(settingsInstance: SettingsInstance, isNewInstance: boolean): Promise<FirebotInstance> {
+    public createInstance(settingsInstance: SettingsInstance, isNewInstance: boolean): FirebotInstance {
+        const existing = this._instances[settingsInstance.endpoint];
+        if (existing) {
+            existing.name = settingsInstance.name;
+            return existing;
+        }
+
         if (isNewInstance) {
             streamDeck.logger.info(`Creating new Firebot instance for endpoint: ${settingsInstance.endpoint}`);
         } else {
             streamDeck.logger.debug(`Loading Firebot instance for endpoint: ${settingsInstance.endpoint}`);
-        }
-
-        if (this._instances[settingsInstance.endpoint]) {
-            throw new Error(`Firebot instance already exists for endpoint: ${settingsInstance.endpoint}`);
         }
 
         const client = new FirebotClient(settingsInstance.endpoint);
@@ -356,6 +393,10 @@ class FirebotManager {
 
             await new Promise(resolve => setTimeout(resolve, 5000));
 
+            if (instance.discard) {
+                return;
+            }
+
             try {
                 client.websocket.connect();
             } catch (err) {
@@ -369,13 +410,14 @@ class FirebotManager {
             }
         });
 
+        this._instances[settingsInstance.endpoint] = instance;
+
         try {
             client.websocket.connect();
         } catch (err) {
             streamDeck.logger.error(`Error connecting to Firebot instance at ${settingsInstance.endpoint}: ${err}`);
         }
 
-        this._instances[settingsInstance.endpoint] = instance;
         return instance;
     }
 

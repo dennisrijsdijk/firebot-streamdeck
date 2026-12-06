@@ -19,7 +19,7 @@ export class BaseAction<T extends JsonObject> extends SingletonAction<BaseAction
 
         firebotManager.on("variablesDataUpdated", async (instance) => {
             await Promise.all(Object.entries(this.actionsCache).map(async ([actionId, cachedAction]) => {
-                if (cachedAction.settings.endpoint !== instance.endpoint) {
+                if ((cachedAction.settings.endpoint || firebotManager.defaultEndpoint) !== instance.endpoint) {
                     return;
                 }
                 return this.update(streamDeck.actions.getActionById(actionId));
@@ -37,9 +37,7 @@ export class BaseAction<T extends JsonObject> extends SingletonAction<BaseAction
     }
 
     protected async waitUntilReady(): Promise<void> {
-        while (!firebotManager.ready) {
-            await new Promise(resolve => setTimeout(resolve, 100));
-        }
+        await firebotManager.waitUntilReady();
     }
 
     override async onSendToPlugin(ev: SendToPluginEvent<JsonValue, BaseActionSettings<T>>): Promise<void> {

@@ -1,0 +1,21 @@
+#option-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+    max-width: calc(100vw - 115px);
+}
+
+sdpi-select {
+    min-width: 0;
+    color-scheme: dark;
+    --input-font-color: #fff;
+    --input-bg-color: #333;
+    --font-size: 14px;
+    --font-family: system-ui, sans-serif;
+}
+
+#option-status {
+    color: #ddd;
+    font: 12px system-ui;
+}

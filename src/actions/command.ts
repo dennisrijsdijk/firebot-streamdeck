@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "../diagnostics";
 import streamDeck, { action, KeyDownEvent, SendToPluginEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
@@ -26,7 +27,7 @@ export class CommandAction extends BaseAction<CommandActionSettings> {
 			}))
 		}
 
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+		await sendOptions(dataSourcePayload, instance?.endpoint);
 	}
 
 	override async instanceChanged(actionId: string, settings: BaseActionSettings<CommandActionSettings>): Promise<void> {
@@ -70,9 +71,9 @@ export class CommandAction extends BaseAction<CommandActionSettings> {
 
 		try {
 			if (command.type === "system") {
-				await instance.client.commands.runSystemCommand(commandId, args);
+				await timed(`Action ${ev.action.id} commands.runSystemCommand at ${instance.endpoint}`, () => instance.client.commands.runSystemCommand(commandId, args));
 			} else if (command.type === "custom") {
-				await instance.client.commands.runCustomCommand(commandId, args);
+				await timed(`Action ${ev.action.id} commands.runCustomCommand at ${instance.endpoint}`, () => instance.client.commands.runCustomCommand(commandId, args));
 			}
 		} catch (err) {
 			streamDeck.logger.error(`Failed to run command: ${(err as Error).message}`);

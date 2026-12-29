@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "../diagnostics";
 import streamDeck, { action, KeyDownEvent, SendToPluginEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
@@ -26,7 +27,7 @@ export class CustomRoleAction extends BaseAction<CustomRoleActionSettings> {
             }))
         }
 
-        await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+        await sendOptions(dataSourcePayload, instance?.endpoint);
     }
 
     override async instanceChanged(actionId: string, settings: BaseActionSettings<CustomRoleActionSettings>): Promise<void> {
@@ -67,7 +68,7 @@ export class CustomRoleAction extends BaseAction<CustomRoleActionSettings> {
             return ev.action.showAlert();
         }
 
-        instance.client.customRoles.clearCustomRoleViewers(customRoleId).catch(error => {
+        timed(`Action ${ev.action.id} customRoles.clearCustomRoleViewers at ${instance.endpoint}`, () => instance.client.customRoles.clearCustomRoleViewers(customRoleId)).catch(error => {
             streamDeck.logger.error(`Failed to clear viewers for custom role ${customRoleId} on action ${ev.action.id}: ${error}`);
             ev.action.showAlert();
         });

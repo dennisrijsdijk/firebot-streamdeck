@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "./diagnostics";
 import streamDeck from "@elgato/streamdeck";
 import { CommandDefinition, Counter, EffectQueueConfig, FirebotClient, WebsocketCustomRole, WebsocketCustomVariable, WebsocketPresetEffectList } from "@dennisrijsdijk/node-firebot";
 import { FirebotInstance } from "./types/firebot";
@@ -30,7 +31,7 @@ class FirebotManager {
     }
 
     public async initialize(): Promise<void> {
-        const savedSettings = await streamDeck.settings.getGlobalSettings<GlobalSettings>();
+        const savedSettings = await timed("Read global settings", () => streamDeck.settings.getGlobalSettings<GlobalSettings>());
         const settings: GlobalSettings = {
             defaultEndpoint: savedSettings.defaultEndpoint || savedSettings.instances?.[0]?.endpoint || "localhost",
             instances: savedSettings.instances ?? [{ endpoint: "localhost", name: "Localhost" }],
@@ -56,6 +57,7 @@ class FirebotManager {
         const instances = settings.instances ?? [{ endpoint: "localhost", name: "Localhost" }];
         const previousDefaultEndpoint = this._defaultEndpoint;
         this._defaultEndpoint = settings.defaultEndpoint || instances[0]?.endpoint || "localhost";
+        streamDeck.logger.debug(`Applying Firebot settings: default=${this._defaultEndpoint}, instances=${JSON.stringify(instances.map(({ endpoint, name }) => ({ endpoint, name })))}`);
         let changed = previousDefaultEndpoint !== this._defaultEndpoint;
 
         for (const settingsInstance of instances) {
@@ -102,6 +104,22 @@ class FirebotManager {
         return this._instances[endpoint];
     }
 
+    private readonly presetLoads = new WeakMap<FirebotInstance, Promise<void>>();
+
+    public loadPresetLists(instance: FirebotInstance): Promise<void> {
+        const pending = this.presetLoads.get(instance);
+        if (pending) return pending;
+
+        const load = timed(`Firebot ${instance.endpoint} effects.getPresetEffectLists`, () => instance.client.effects.getPresetEffectLists())
+            .then(lists => {
+                instance.data.presetEffectLists = Object.fromEntries(lists.map(({ id, name, args }) =>
+                    [id, { id, name, argumentNames: args ?? [] }]));
+            })
+            .finally(() => this.presetLoads.delete(instance));
+        this.presetLoads.set(instance, load);
+        return load;
+    }
+
     private async sendInstancesUpdated(): Promise<void> {
         const instancesPayload = {
             event: "getInstances",
@@ -111,7 +129,7 @@ class FirebotManager {
             }))
         };
 
-        await streamDeck.ui.sendToPropertyInspector(instancesPayload);
+        await sendOptions(instancesPayload);
     }
 
     public async sendConnectionStateUpdated(instance: FirebotInstance): Promise<void> {
@@ -122,12 +140,14 @@ class FirebotManager {
             connected: instance.connected,
         };
 
+        streamDeck.logger.debug(`Inspector connection state: ${JSON.stringify(connectionStatePayload)}`);
         await streamDeck.ui.sendToPropertyInspector(connectionStatePayload);
     }
 
     public createInstance(settingsInstance: SettingsInstance, isNewInstance: boolean): FirebotInstance {
         const existing = this._instances[settingsInstance.endpoint];
         if (existing) {
+            streamDeck.logger.debug(`Reusing Firebot instance at ${settingsInstance.endpoint}`);
             existing.name = settingsInstance.name;
             return existing;
         }
@@ -291,92 +311,106 @@ class FirebotManager {
             this.emit("variablesDataUpdated", instance);
         });
 
-        // ...
+        let attempt = 0;
+        let connectionStarted = performance.now();
+        const connect = () => {
+            connectionStarted = performance.now();
+            streamDeck.logger.debug(`Firebot ${instance.endpoint}: WebSocket attempt ${++attempt}`);
+            try {
+                client.websocket.connect();
+            } catch (error) {
+                streamDeck.logger.error(`Firebot ${instance.endpoint}: WebSocket attempt ${attempt} failed`, error);
+            }
+        };
+
         client.websocket.on("connected", async () => {
             instance.connected = true;
-            streamDeck.logger.info(`Connected to Firebot instance at ${settingsInstance.endpoint}`);
+            streamDeck.logger.info(`Connected to Firebot at ${instance.endpoint} on attempt ${attempt} in ${(performance.now() - connectionStarted).toFixed(1)} ms`);
 
-            const systemCommands = await client.commands.getSystemCommands();
-            const customCommands = await client.commands.getCustomCommands();
-            instance.data.commands = {};
-            systemCommands.forEach(command => {
-                instance.data.commands[command.id] = {
-                    id: command.id,
-                    trigger: command.trigger,
-                    type: "system",
-                };
+            // Presets must still load if another Firebot route fails.
+            const presets = this.loadPresetLists(instance).catch(error => {
+                streamDeck.logger.error(`Firebot ${instance.endpoint}: preset load failed`, error);
             });
 
-            customCommands.forEach(command => {
-                instance.data.commands[command.id] = {
-                    id: command.id,
-                    trigger: command.trigger,
-                    type: "custom",
-                };
-            });
+            try {
+                await timed(`Firebot ${instance.endpoint} initial data load`, async () => {
+                    const systemCommands = await timed(`Firebot ${instance.endpoint} commands.getSystemCommands`, () => client.commands.getSystemCommands());
+                    const customCommands = await timed(`Firebot ${instance.endpoint} commands.getCustomCommands`, () => client.commands.getCustomCommands());
+                    instance.data.commands = {};
+                    systemCommands.forEach(command => {
+                        instance.data.commands[command.id] = {
+                            id: command.id,
+                            trigger: command.trigger,
+                            type: "system",
+                        };
+                    });
 
-            const counters = await client.counters.getCounters();
-            instance.data.counters = {};
-            counters.forEach(counter => {
-                instance.data.counters[counter.id] = {
-                    id: counter.id,
-                    name: counter.name,
-                    value: counter.value,
-                };
-            });
+                    customCommands.forEach(command => {
+                        instance.data.commands[command.id] = {
+                            id: command.id,
+                            trigger: command.trigger,
+                            type: "custom",
+                        };
+                    });
 
-            const customRoles = await client.customRoles.getCustomRoles();
-            instance.data.customRoles = {};
-            customRoles.forEach(customRole => {
-                instance.data.customRoles[customRole.id] = {
-                    id: customRole.id,
-                    name: customRole.name,
-                    count: customRole.viewers.length
-                };
-            });
+                    const counters = await timed(`Firebot ${instance.endpoint} counters.getCounters`, () => client.counters.getCounters());
+                    instance.data.counters = {};
+                    counters.forEach(counter => {
+                        instance.data.counters[counter.id] = {
+                            id: counter.id,
+                            name: counter.name,
+                            value: counter.value,
+                        };
+                    });
 
-            const customVariables = await client.customVariables.getCustomVariables();
-            instance.data.customVariables = {};
-            customVariables.forEach(variable => {
-                instance.data.customVariables[variable.name] = variable.data;
-            });
+                    const customRoles = await timed(`Firebot ${instance.endpoint} customRoles.getCustomRoles`, () => client.customRoles.getCustomRoles());
+                    instance.data.customRoles = {};
+                    customRoles.forEach(customRole => {
+                        instance.data.customRoles[customRole.id] = {
+                            id: customRole.id,
+                            name: customRole.name,
+                            count: customRole.viewers.length
+                        };
+                    });
 
-            const presetEffectLists = await client.effects.getPresetEffectLists();
-            instance.data.presetEffectLists = {};
-            presetEffectLists.forEach(presetEffectList => {
-                instance.data.presetEffectLists[presetEffectList.id] = {
-                    id: presetEffectList.id,
-                    name: presetEffectList.name,
-                    argumentNames: presetEffectList.args,
-                };
-            });
+                    const customVariables = await timed(`Firebot ${instance.endpoint} customVariables.getCustomVariables`, () => client.customVariables.getCustomVariables());
+                    instance.data.customVariables = {};
+                    customVariables.forEach(variable => {
+                        instance.data.customVariables[variable.name] = variable.data;
+                    });
 
-            const queues = await client.queues.getEffectQueues();
-            instance.data.queues = {};
-            queues.forEach(queue => {
-                instance.data.queues[queue.id] = {
-                    id: queue.id,
-                    name: queue.name,
-                    type: queue.mode,
-                    active: queue.active,
-                    length: queue.length,
-                };
-            });
+                    const queues = await timed(`Firebot ${instance.endpoint} queues.getEffectQueues`, () => client.queues.getEffectQueues());
+                    instance.data.queues = {};
+                    queues.forEach(queue => {
+                        instance.data.queues[queue.id] = {
+                            id: queue.id,
+                            name: queue.name,
+                            type: queue.mode,
+                            active: queue.active,
+                            length: queue.length,
+                        };
+                    });
 
-            const timers = await client.timers.getTimers();
-            instance.data.timers = {};
-            timers.forEach(timer => {
-                instance.data.timers[timer.id] = {
-                    id: timer.id,
-                    name: timer.name,
-                    active: timer.active,
-                };
-            });
+                    const timers = await timed(`Firebot ${instance.endpoint} timers.getTimers`, () => client.timers.getTimers());
+                    instance.data.timers = {};
+                    timers.forEach(timer => {
+                        instance.data.timers[timer.id] = {
+                            id: timer.id,
+                            name: timer.name,
+                            active: timer.active,
+                        };
+                    });
+                });
+            } catch (error) {
+                streamDeck.logger.error(`Firebot ${instance.endpoint}: initial data load failed`, error);
+            }
 
+            await presets;
             this.sendConnectionStateUpdated(instance);
             this.emit("variablesDataUpdated", instance);
         });
         client.websocket.on("disconnected", async ({ code, reason }) => {
+            streamDeck.logger.debug(`Firebot ${instance.endpoint}: WebSocket closed (attempt ${attempt}, code ${code}, reason ${reason || "none"}, ${(performance.now() - connectionStarted).toFixed(1)} ms since attempt started)`);
             instance.notifyDisconnect = instance.notifyDisconnect || instance.connected;
             instance.connected = false;
             if (instance.notifyDisconnect) {
@@ -384,39 +418,30 @@ class FirebotManager {
                 this.sendConnectionStateUpdated(instance);
                 this.emit("variablesDataUpdated", instance);
 
-                streamDeck.logger.warn(`Disconnected from Firebot instance at ${settingsInstance.endpoint} (code: ${code}, reason: ${reason || "no reason provided"}). Retrying silently in the background...`);
+                streamDeck.logger.warn(`Disconnected from Firebot instance at ${settingsInstance.endpoint} (code: ${code}, reason: ${reason || "no reason provided"})`);
             }
 
             if (code === 4001 || instance.discard) {
                 return;
             }
 
+            streamDeck.logger.debug(`Firebot ${instance.endpoint}: retry scheduled in 5000 ms`);
             await new Promise(resolve => setTimeout(resolve, 5000));
 
             if (instance.discard) {
                 return;
             }
 
-            try {
-                client.websocket.connect();
-            } catch (err) {
-                streamDeck.logger.error(`Error connecting to Firebot instance at ${settingsInstance.endpoint}: ${err}`);
-            }
+            connect();
         });
 
         client.websocket.on("error", async (err) => {
-            if (instance.connected) {
-                streamDeck.logger.error(`WebSocket error for Firebot instance at ${settingsInstance.endpoint}: ${err}`);
-            }
+            streamDeck.logger.error(`Firebot ${instance.endpoint}: WebSocket error on attempt ${attempt}`, err);
         });
 
         this._instances[settingsInstance.endpoint] = instance;
 
-        try {
-            client.websocket.connect();
-        } catch (err) {
-            streamDeck.logger.error(`Error connecting to Firebot instance at ${settingsInstance.endpoint}: ${err}`);
-        }
+        connect();
 
         return instance;
     }

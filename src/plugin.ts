@@ -1,3 +1,4 @@
+import { timed } from "./diagnostics";
 import streamDeck from "@elgato/streamdeck";
 import firebotManager from "./firebot-manager";
 
@@ -44,5 +45,5 @@ streamDeck.ui.onSendToPlugin(async (ev) => {
 });
 
 // Connect after registering handlers so inspector requests can wait for initialization.
-await streamDeck.connect();
-await firebotManager.initialize();
+await timed("Stream Deck connection", () => streamDeck.connect());
+await timed("Firebot initialization", () => firebotManager.initialize());

@@ -1,3 +1,4 @@
+import { timed } from "../diagnostics";
 import streamDeck, { action, KeyDownEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import firebotManager from "../firebot-manager";
@@ -62,7 +63,7 @@ export class CustomVariableAction extends BaseAction<CustomVariableActionSetting
             }
         }
 
-        instance.client.customVariables.setCustomVariable(variableName, value, ttl as number).catch((err) => {
+        timed(`Action ${ev.action.id} customVariables.setCustomVariable at ${instance.endpoint}`, () => instance.client.customVariables.setCustomVariable(variableName, value, ttl as number)).catch((err) => {
             streamDeck.logger.error(`Failed to set custom variable ${variableName} on action ${ev.action.id}: ${err}`);
             ev.action.showAlert();
         });

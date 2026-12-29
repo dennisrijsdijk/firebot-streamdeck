@@ -1,3 +1,4 @@
+import { timed } from "../diagnostics";
 import streamDeck from "@elgato/streamdeck";
 import firebotManager from "../firebot-manager";
 import { FirebotInstance } from "../types/firebot";
@@ -58,7 +59,9 @@ streamDeck.ui.onSendToPlugin(async (ev) => {
         frontendVariables.push(definition);
     }
 
-    return streamDeck.ui.sendToPropertyInspector({ event: "getVariables", variables: frontendVariables });
+    const operation = `Inspector getVariables for ${ev.action.manifestId} (${ev.action.id}) at ${instance.endpoint}`;
+    streamDeck.logger.debug(`${operation}: ${frontendVariables.length} definitions`);
+    return timed(operation, () => streamDeck.ui.sendToPropertyInspector({ event: "getVariables", variables: frontendVariables }));
 });
 
 const lookups: LookupMap = new Map();

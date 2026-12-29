@@ -5,8 +5,27 @@
     <title>Manage Firebot instances</title>
     <meta charset="utf-8" />
     <style>
+        * { box-sizing: border-box; }
+
+        html, body {
+            color-scheme: dark;
+            background: #242424;
+            color: #eee;
+            margin: 0;
+        }
+
         body {
-            padding: 20px;
+            padding: 12px;
+        }
+
+        option {
+            background: #333;
+            color: white;
+        }
+
+        #close {
+            display: block;
+            margin: 0 0 8px auto;
         }
 
         .section-header {
@@ -21,7 +40,7 @@
             text-align: center;
         }
 
-        .section-header:first-child {
+        #close + .section-header {
             margin-top: 0;
         }
 
@@ -97,12 +116,14 @@
         body > div:last-of-type {
             display: flex;
             justify-content: center;
-            gap: 10px;
+            flex-wrap: wrap;
+            gap: 6px;
         }
     </style>
 </head>
 
 <body>
+    <button id="close" onclick="window.close()">Close</button>
     <div class="section-header">Add Instance</div>
     <form id="add-instance-form" onsubmit="return false;">
         <label for="instance-name">Name</label>
@@ -129,35 +150,29 @@
         const endpoint = document.getElementById("instance-endpoint").value.trim();
         const name = document.getElementById("instance-name").value.trim();
         const addButton = document.querySelector("#add-instance-form button");
-        window.opener.console.log("Add Instance fields changed:", { endpoint, name });
         addButton.disabled = !endpoint || !name;
     };
 
     window.refreshInstanceManagementList = async function() {
         const select = document.getElementById("manage-instances-select");
         const previousValue = select.value;
-        const previousValueIsDefault = previousValue === window.opener.globalSettings.defaultEndpoint;
+        const defaultEndpoint = window.opener.globalSettings.defaultEndpoint;
 
         // Clear existing options
         select.innerHTML = '<option value="" disabled>Select an instance...</option>';
 
         // Fetch instances from the opener window
-        const instances = await window.opener.globalSettings.instances || [];
+        const instances = window.opener.globalSettings.instances || [];
 
         // Populate the select with instances
         for (const instance of instances) {
             const option = document.createElement("option");
             option.value = instance.endpoint;
-            option.disabled = instance.endpoint === window.opener.globalSettings.defaultEndpoint;
-            option.textContent = `${instance.name} (${instance.endpoint})` + (instance.endpoint === window.opener.globalSettings.defaultEndpoint ? " [Default]" : "");
+            option.textContent = `${instance.name} (${instance.endpoint})` + (instance.endpoint === defaultEndpoint ? " [Default]" : "");
             select.appendChild(option);
         }
 
-        if (instances.find(i => i.endpoint === previousValue) && !previousValueIsDefault) {
-            select.value = previousValue;
-        } else {
-            select.value = "";
-        }
+        select.value = instances.some(i => i.endpoint === previousValue) ? previousValue : defaultEndpoint;
 
         // Update button states
         window.onManagementInstanceSelectChange();
@@ -215,9 +230,12 @@
         await window.refreshInstanceManagementList();
     };
 
-    window.opener.getGlobalSettings().then(async (settings) => {
-        window.opener.console.log("Loaded global settings in instance management window:", settings);
-        await window.refreshInstanceManagementList();
+    // OpenDeck assigns iframe.contentWindow.opener in the parent iframe load handler.
+    window.addEventListener("load", () => {
+        setTimeout(async () => {
+            await window.opener.getGlobalSettings();
+            await window.refreshInstanceManagementList();
+        }, 0);
     });
 </script>
 

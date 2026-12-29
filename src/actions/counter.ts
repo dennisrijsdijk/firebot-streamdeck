@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "../diagnostics";
 import streamDeck, { action, KeyDownEvent, SendToPluginEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
@@ -27,7 +28,7 @@ export class CounterAction extends BaseAction<CounterActionSettings> {
 			}))
 		}
 
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+		await sendOptions(dataSourcePayload, instance?.endpoint);
 	}
 
 	override async instanceChanged(actionId: string, settings: BaseActionSettings<CounterActionSettings>): Promise<void> {
@@ -71,7 +72,7 @@ export class CounterAction extends BaseAction<CounterActionSettings> {
 			streamDeck.logger.error(`No counter ID set for action ${ev.action.id}`);
 			return ev.action.showAlert();
 		}
-		instance.client.counters.updateCounter(counterId, value, overrideValue).catch((err) => {
+		timed(`Action ${ev.action.id} counters.updateCounter at ${instance.endpoint}`, () => instance.client.counters.updateCounter(counterId, value, overrideValue)).catch((err) => {
 			streamDeck.logger.error(`Failed to update counter: ${err.message}`);
 			ev.action.showAlert();
 		});

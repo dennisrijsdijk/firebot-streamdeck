@@ -42,6 +42,9 @@ window.deleteInstance = async function(endpoint) {
 window.instancesUpdated = async function() {
     const instances = window.globalSettings.instances;
 
+    if (!window.instanceSelect.hasAttribute("datasource")) {
+        window.instanceSelect.replaceChildren(...instances.map(i => new Option(i.name || i.endpoint, i.endpoint)));
+    }
     window.instanceSelectContainer.style.display = instances.length > 1 ? "block" : "none";
     if (!instances.find(i => i.endpoint === window.instanceSelect.value)) {
         // Only force the new instance if there is exactly one instance available, or an instance was never set.
@@ -111,6 +114,11 @@ window.handleConnectionStateChanged = function(event) {
     document.getElementById("instance-not-connected-warning").style.display = event.payload.connected ? "none" : "block";
     document.getElementById("instance-not-connected-name").textContent = event.payload.name;
 
+    if (window.refreshActionOptions) {
+        window.refreshActionOptions();
+        return;
+    }
+
     let sendToPluginTarget;
 
     switch (window.connectionInfo.actionInfo.action) {
@@ -124,7 +132,7 @@ window.handleConnectionStateChanged = function(event) {
             sendToPluginTarget = "getCustomRoles";
             break;
         case "gg.dennis.firebot.presetlist":
-            sendToPluginTarget = "getPresetLists";
+            window.refreshPresetLists?.();
             break;
         case "gg.dennis.firebot.queue":
             sendToPluginTarget = "getEffectQueues";
@@ -162,3 +170,23 @@ window.initializeUiGlobals = async function() {
 
     SDPIComponents.streamDeckClient.send("sendToPlugin", { event: "getInstanceConnectionState", endpoint: window.instanceSelect.value });
 }
+
+// OpenDeck embeds child windows over the inspector. Cover the scrollable
+// inspector and keep its controls out of the tab order while a child is open.
+const childWindowStyle = document.createElement("style");
+childWindowStyle.textContent = `
+    #opendeck_iframe_container {
+        position: fixed !important;
+        background: #242424;
+        z-index: 10000 !important;
+    }
+    #opendeck_iframe_container iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+    }
+    body:has(#opendeck_iframe_container iframe) > :not(#opendeck_iframe_container) {
+        visibility: hidden;
+    }
+`;
+document.head.appendChild(childWindowStyle);

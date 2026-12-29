@@ -6,11 +6,12 @@
     <meta charset="utf-8" />
     <script src="sdpi-components.js"></script>
     <script src="ui-globals.js"></script>
+    <link rel="stylesheet" href="action-options.css" />
 </head>
 
 <body>
     <sdpi-item id="instance-select-container" label="Instance" style="display: none;">
-        <sdpi-select id="instance-select" setting="endpoint" datasource="getInstances" loading="Fetching Instances..." placeholder="Select an instance..." hot-reload></sdpi-select>
+        <sdpi-select id="instance-select" setting="endpoint" placeholder="Select an instance..."></sdpi-select>
     </sdpi-item>
 
     <sdpi-item id="instance-not-connected-warning" style="display: none">
@@ -24,8 +25,11 @@
         <sdpi-textarea setting="title" placeholder="Enter title..." rows="2"></sdpi-textarea>
     </sdpi-item>
     <sdpi-item label="Timer">
-        <sdpi-select setting="action.id" datasource="getTimers" loading="Fetching Timers..." placeholder="Select a timer..." show-refresh hot-reload>
-        </sdpi-select>
+        <div id="option-controls">
+            <sdpi-select id="action-options" setting="action.id" data-source="getTimers" placeholder="Select a timer..."></sdpi-select>
+            <sdpi-button id="refresh-options">Refresh</sdpi-button>
+        </div>
+        <div id="option-status" role="status"></div>
     </sdpi-item>
     <sdpi-item label="Action">
         <sdpi-select setting="action.action" placeholder="Select an action...">
@@ -44,6 +48,6 @@
     </sdpi-item>
 </body>
 
-<script>initializeUiGlobals();</script>
+<script src="action-options.js"></script>
 
 </html>

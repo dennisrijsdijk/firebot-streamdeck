@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "../diagnostics";
 import streamDeck, { Action, action, KeyDownEvent, SendToPluginEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
@@ -25,7 +26,7 @@ export class TimerAction extends BaseAction<TimerActionSettings> {
 				value: timer.id,
 			}))
 		}
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+		await sendOptions(dataSourcePayload, instance?.endpoint);
 	}
 
 	override async instanceChanged(actionId: string, settings: BaseActionSettings<TimerActionSettings>): Promise<void> {
@@ -68,7 +69,7 @@ export class TimerAction extends BaseAction<TimerActionSettings> {
 			return ev.action.showAlert();
 		}
 
-		instance.client.timers.updateTimer(queueId, timerAction).catch((error) => {
+		timed(`Action ${ev.action.id} timers.updateTimer at ${instance.endpoint}`, () => instance.client.timers.updateTimer(queueId, timerAction)).catch((error) => {
 			streamDeck.logger.error(`Failed to perform timer action '${timerAction}' on timer ID ${queueId}: ${error.message}`);
 			ev.action.showAlert();
 		});

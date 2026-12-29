@@ -1,3 +1,4 @@
+import { sendOptions, timed } from "../diagnostics";
 import streamDeck, { Action, action, DidReceiveSettingsEvent, KeyDownEvent, SendToPluginEvent, WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
@@ -17,7 +18,7 @@ export class QueueAction extends BaseAction<QueueActionSettings> {
 				value: queue.id,
 			}))
 		}
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+		await sendOptions(dataSourcePayload, instance?.endpoint);
 	}
 
 	override async instanceChanged(actionId: string, settings: BaseActionSettings<QueueActionSettings>): Promise<void> {
@@ -92,7 +93,7 @@ export class QueueAction extends BaseAction<QueueActionSettings> {
 		}
 
 		if (!instance?.connected) {
-			return streamDeck.ui.sendToPropertyInspector({ event: "getEffectQueueActions", items: [] });
+			return sendOptions({ event: "getEffectQueueActions", items: [] });
 		}
 
 		const queue = instance?.data.queues[settings.action?.id || ""];
@@ -116,7 +117,7 @@ export class QueueAction extends BaseAction<QueueActionSettings> {
 		}
 		dataSourcePayload.items.push({ label: "Clear", value: "clear" });
 
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
+		await sendOptions(dataSourcePayload, instance?.endpoint);
 	}
 
 	override async onKeyDown(ev: KeyDownEvent<BaseActionSettings<QueueActionSettings>>): Promise<void> {
@@ -157,9 +158,9 @@ export class QueueAction extends BaseAction<QueueActionSettings> {
 
 		try {
 			if (queueAction === "trigger") {
-				await instance.client.queues.triggerEffectQueue(queueId);
+				await timed(`Action ${ev.action.id} queues.triggerEffectQueue at ${instance.endpoint}`, () => instance.client.queues.triggerEffectQueue(queueId));
 			} else {
-				await instance.client.queues.updateEffectQueue(queueId, queueAction);
+				await timed(`Action ${ev.action.id} queues.updateEffectQueue at ${instance.endpoint}`, () => instance.client.queues.updateEffectQueue(queueId, queueAction));
 			}
 		} catch (error) {
 			streamDeck.logger.error(`Failed to perform queue action '${queueAction}' on queue ID ${queueId}: ${(error as Error).message}`);

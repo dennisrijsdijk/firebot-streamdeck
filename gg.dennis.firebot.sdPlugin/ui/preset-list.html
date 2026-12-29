@@ -2,11 +2,33 @@
 <html>
 
 <head lang="en">
-    <title>Increment Counter Settings</title>
+    <title>Preset Effect List Settings</title>
     <meta charset="utf-8" />
     <script src="sdpi-components.js"></script>
     <script src="ui-globals.js"></script>
     <style>
+        #preset-controls {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 6px;
+            align-items: center;
+            max-width: calc(100vw - 115px);
+        }
+
+        #preset-list {
+            min-width: 0;
+            color-scheme: dark;
+            --input-font-color: #fff;
+            --input-bg-color: #333;
+            --font-size: 14px;
+            --font-family: system-ui, sans-serif;
+        }
+
+        #preset-status {
+            color: #ddd;
+            font: 12px system-ui;
+        }
+
         hr2,
         .sdpi-heading {
             --sdpi-bgcolor: #2D2D2D;
@@ -55,7 +77,7 @@
 
 <body>
     <sdpi-item id="instance-select-container" label="Instance" style="display: none;">
-        <sdpi-select id="instance-select" setting="endpoint" datasource="getInstances" loading="Fetching Instances..." placeholder="Select an instance..." hot-reload></sdpi-select>
+        <sdpi-select id="instance-select" setting="endpoint" placeholder="Select an instance..."></sdpi-select>
     </sdpi-item>
 
     <sdpi-item id="instance-not-connected-warning" style="display: none">
@@ -69,10 +91,11 @@
         <sdpi-textarea setting="title" placeholder="Enter title..." rows="2"></sdpi-textarea>
     </sdpi-item>
     <sdpi-item label="Preset Effect List">
-        <sdpi-select setting="action.id" datasource="getPresetLists"
-            loading="Fetching Preset Effect Lists..." placeholder="Select a preset effect list..." show-refresh
-            hot-reload>
-        </sdpi-select>
+        <div id="preset-controls">
+            <sdpi-select id="preset-list" setting="action.id" placeholder="Select a preset effect list..."></sdpi-select>
+            <sdpi-button id="refresh-presets">Refresh</sdpi-button>
+        </div>
+        <div id="preset-status" role="status"></div>
     </sdpi-item>
     <div id="preset-list-arg-header" style="display: none;" class="sdpi-heading">Preset List Arguments</div>
     <div id="preset-list-args"></div>
@@ -85,48 +108,5 @@
     </sdpi-item>
 </body>
 
-<script>
-    (async function () {
-        SDPIComponents.streamDeckClient.sendToPropertyInspector.subscribe((ev) => {
-            if (ev.payload.event === "getPresetListArgs") {
-                const argumentsList = ev.payload.items;
-                const header = document.getElementById("preset-list-arg-header");
-                const argsContainer = document.getElementById("preset-list-args");
-                const existingItems = new Set(Array.from(argsContainer.querySelectorAll("sdpi-item")).map(item => item.getAttribute("label")));
-
-                // Remove items that are not in the new input
-                for (const item of argsContainer.querySelectorAll("sdpi-item")) {
-                    const label = item.getAttribute("label");
-                    if (!argumentsList.includes(label)) {
-                        item.remove();
-                    }
-                }
-
-                // Add new items that don't already exist
-                for (const arg of argumentsList) {
-                    if (!existingItems.has(arg.label)) {
-                        const item = document.createElement("sdpi-item");
-                        item.setAttribute("label", arg.label);
-
-                        const textField = document.createElement("sdpi-textfield");
-                        textField.setAttribute("setting", `action.arguments.${arg.label}`);
-
-                        textField.value = arg.value || "";
-
-                        item.appendChild(textField);
-                        argsContainer.appendChild(item);
-                    }
-                }
-
-                if (argumentsList.length > 0) {
-                    header.style.display = "flex";
-                } else {
-                    header.style.display = "none";
-                }
-            }
-        });
-        await initializeUiGlobals();
-    })();
-</script>
-
+<script src="preset-list.js"></script>
 </html>

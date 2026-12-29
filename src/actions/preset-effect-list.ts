@@ -1,11 +1,10 @@
-import streamDeck, { action, DidReceiveSettingsEvent, KeyDownEvent, PropertyInspectorDidAppearEvent, SendToPluginEvent, WillAppearEvent, WillDisappearEvent } from "@elgato/streamdeck";
+import { sendOptions, timed } from "../diagnostics";
+import streamDeck, { action, KeyDownEvent, SendToPluginEvent } from "@elgato/streamdeck";
 import { BaseAction } from "../base-action";
 import { JsonValue } from "@elgato/utils";
 import firebotManager from "../firebot-manager";
 import { FirebotInstance } from "../types/firebot";
 import { findAndReplaceVariables } from "../variables";
-
-const actionPresetListsCache: Record<string, string> = {};
 
 @action({ UUID: "gg.dennis.firebot.presetlist" })
 export class PresetListAction extends BaseAction<PresetListActionSettings> {
@@ -14,106 +13,30 @@ export class PresetListAction extends BaseAction<PresetListActionSettings> {
 			return;
 		}
 
-		const settings = await ev.action.getSettings();
-		await this.sendPresetLists(settings);
-		return this.sendPresetListArgsToPI(ev.action.id);
-	}
-
-	override async instanceChanged(actionId: string, settings: BaseActionSettings<PresetListActionSettings>): Promise<void> {
-		await super.instanceChanged(actionId, settings);
-		await this.sendPresetLists(settings);
-		await this.sendPresetListArgsToPI(actionId);
-	}
-
-	async sendPresetLists(settings: BaseActionSettings<PresetListActionSettings>) {
+		// The inspector already knows its endpoint. Waiting on getSettings here
+		// can leave a datasource request unanswered on OpenDeck.
+		const { endpoint, requestId } = ev.payload;
 		await this.waitUntilReady();
-
-		let instance: FirebotInstance | null = null;
-
+		let instance: FirebotInstance | undefined;
+		let failed = false;
 		try {
-			instance = firebotManager.getInstance(settings.endpoint || "");
-		} catch {
-			streamDeck.logger.error(`No Firebot instance found for endpoint: ${settings.endpoint}`);
+			instance = firebotManager.getInstance(typeof endpoint === "string" ? endpoint : "");
+			await firebotManager.loadPresetLists(instance);
+		} catch (error) {
+			failed = true;
+			streamDeck.logger.error(`Failed to load presets for ${endpoint}: ${error}`);
 		}
 
-		let dataSourcePayload: { event: string; items: any[] };
+		// The SDK routes replies to whichever inspector is currently visible.
+		if (streamDeck.ui.action?.id !== ev.action.id) return;
 
-		dataSourcePayload = {
-			event: "getPresetLists",
-			items: Object.values(instance?.connected ? instance.data.presetEffectLists || {} : {}).map(presetList => ({
-				label: presetList.name,
-				value: presetList.id,
-			}))
-		};
-
-		await streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
-	}
-
-	async sendPresetListArgsToPI(actionId: string): Promise<void> {
-		const action = streamDeck.actions.getActionById(actionId);
-
-		if (!action) {
-			streamDeck.logger.error(`No action found with ID: ${actionId}`);
-			return streamDeck.ui.sendToPropertyInspector({ event: "getPresetListArgs", items: [] });
-		}
-
-		const settings = await action.getSettings<BaseActionSettings<PresetListActionSettings>>();
-
-		await this.waitUntilReady();
-
-		let instance: FirebotInstance | null = null;
-
-		try {
-			instance = firebotManager.getInstance(settings.endpoint || "");
-		} catch {
-			streamDeck.logger.error(`No Firebot instance found for endpoint: ${settings.endpoint}`);
-		}
-
-		const presetListId = (instance?.connected ? settings.action?.id : "") || "";
-
-		let presetList = instance?.data.presetEffectLists?.[presetListId];
-		if (!presetList) {
-			presetList = {
-				id: "",
-				name: "",
-				argumentNames: []
-			};
-		}
-		const dataSourcePayload: { event: string; items: any[] } = {
-			event: "getPresetListArgs",
-			items: presetList.argumentNames.map(name => ({
-				label: name,
-				value: settings.action?.arguments?.[name] || "",
-			}))
-		};
-
-		return streamDeck.ui.sendToPropertyInspector(dataSourcePayload);
-	}
-
-	override async onPropertyInspectorDidAppear(ev: PropertyInspectorDidAppearEvent<BaseActionSettings<PresetListActionSettings>>): Promise<void> {
-		await this.sendPresetListArgsToPI(ev.action.id);
-	}
-
-	override async onWillAppear(ev: WillAppearEvent<BaseActionSettings<PresetListActionSettings>>): Promise<void> {
-		await super.onWillAppear(ev);
-
-		actionPresetListsCache[ev.action.id] = ev.payload.settings.action?.id || "";
-	}
-
-	override async onWillDisappear(ev: WillDisappearEvent<BaseActionSettings<PresetListActionSettings>>): Promise<void> {
-		await super.onWillDisappear(ev);
-
-		delete actionPresetListsCache[ev.action.id];
-	}
-
-	override async onDidReceiveSettings(ev: DidReceiveSettingsEvent<BaseActionSettings<PresetListActionSettings>>): Promise<void> {
-		await super.onDidReceiveSettings(ev);
-		if (actionPresetListsCache[ev.action.id] === ev.payload.settings.action?.id) {
-			return;
-		}
-
-		actionPresetListsCache[ev.action.id] = ev.payload.settings.action?.id || "";
-		await this.sendPresetListArgsToPI(ev.action.id);
+		const items = Object.values(instance?.data.presetEffectLists ?? {}).map(list => ({
+			label: list.name,
+			value: list.id,
+			argumentNames: list.argumentNames,
+		}));
+		const reply = { event: "getPresetLists", requestId, failed, items };
+		await sendOptions(reply, instance?.endpoint);
 	}
 
 	override async onKeyDown(ev: KeyDownEvent<BaseActionSettings<PresetListActionSettings>>): Promise<void> {
@@ -143,7 +66,7 @@ export class PresetListAction extends BaseAction<PresetListActionSettings> {
 			presetListArgs[key] = typeof rawValue === "string" ? rawValue : JSON.stringify(rawValue);
 		});
 
-		instance.client.effects.runPresetEffectList(presetListId, false, presetListArgs).catch((err) => {
+		timed(`Action ${ev.action.id} effects.runPresetEffectList at ${instance.endpoint}`, () => instance.client.effects.runPresetEffectList(presetListId, false, presetListArgs)).catch((err) => {
 			streamDeck.logger.error(`Failed to run preset effect list: ${err.message}`);
 			ev.action.showAlert();
 		});
